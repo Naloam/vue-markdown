@@ -1,122 +1,77 @@
-import { computed } from 'vue';
-import { marked } from 'marked';
+import { computed, type Ref } from 'vue';
+import { Marked } from 'marked';
 import hljs from 'highlight.js';
-import katex from 'katex';
+import markedKatex from 'marked-katex-extension';
+import DOMPurify from 'dompurify';
 
-// 导入常用的语言包
-import html from 'highlight.js/lib/languages/xml'; 
-import javascript from 'highlight.js/lib/languages/javascript';
-import typescript from 'highlight.js/lib/languages/typescript';
-import python from 'highlight.js/lib/languages/python';
-import java from 'highlight.js/lib/languages/java';
-import cpp from 'highlight.js/lib/languages/cpp';
-import csharp from 'highlight.js/lib/languages/csharp';
-import php from 'highlight.js/lib/languages/php';
-import ruby from 'highlight.js/lib/languages/ruby';
-import go from 'highlight.js/lib/languages/go';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import xml from 'highlight.js/lib/languages/xml';
-import css from 'highlight.js/lib/languages/css';
-import json from 'highlight.js/lib/languages/json';
-import yaml from 'highlight.js/lib/languages/yaml';
-import markdown from 'highlight.js/lib/languages/markdown';
+// Parse math as Markdown tokens rather than replacing dollar signs in the
+// rendered HTML. Code spans/fences and escaped dollar signs stay literal.
+const markdown = new Marked({ gfm: true, breaks: false });
+markdown.use(markedKatex({
+  throwOnError: false,
+  trust: false,
+  maxExpand: 1000,
+  maxSize: 20,
+  // Native MathML works in the application's Chromium renderer without
+  // accepting arbitrary inline CSS or SVG from an untrusted document.
+  output: 'mathml',
+  nonStandard: true,
+}));
 
-// 注册语言
-hljs.registerLanguage('html', html);
-hljs.registerLanguage('javascript', javascript);
-hljs.registerLanguage('typescript', typescript);
-hljs.registerLanguage('python', python);
-hljs.registerLanguage('java', java);
-hljs.registerLanguage('cpp', cpp);
-hljs.registerLanguage('csharp', csharp);
-hljs.registerLanguage('php', php);
-hljs.registerLanguage('ruby', ruby);
-hljs.registerLanguage('go', go);
-hljs.registerLanguage('rust', rust);
-hljs.registerLanguage('sql', sql);
-hljs.registerLanguage('xml', xml);
-hljs.registerLanguage('html', xml);
-hljs.registerLanguage('css', css);
-hljs.registerLanguage('json', json);
-hljs.registerLanguage('yaml', yaml);
-hljs.registerLanguage('markdown', markdown);
-
-// 配置 marked
-const options = {
-  // @ts-ignore
-  highlight: (code: string, lang?: string) => {
-    if (lang && hljs.getLanguage(lang)) {
-      try {
-        return hljs.highlight(code, { language: lang }).value;
-      } catch (e) {
-        console.error('Highlight error:', e);
-        return hljs.highlightAuto(code).value;
-      }
-    }
-    return hljs.highlightAuto(code).value;
+markdown.use({
+  renderer: {
+    code({ text, lang }) {
+      const candidate = (lang || '').trim().split(/\s+/, 1)[0] || '';
+      const language = /^[\w+-]+$/.test(candidate) && hljs.getLanguage(candidate)
+        ? candidate : 'plaintext';
+      const highlighted = hljs.highlight(text, { language }).value;
+      const numberedLines = highlighted.split('\n')
+        .map(line => `<span class="hljs-line">${line}</span>`).join('\n');
+      return `<pre data-lang="${language}" class="hljs-line-numbers"><code class="hljs language-${language}">${numberedLines}</code></pre>\n`;
+    },
   },
-  langPrefix: 'hljs language-',
-  breaks: false,
-  gfm: true,
-  headerIds: true,
-  mangle: false,
-  pedantic: false,
-  sanitize: false,
-  smartLists: true,
-  smartypants: false,
-  xhtml: false
-};
+});
 
-marked.setOptions(options);
-
-// 配置代码块渲染
-const renderer = new marked.Renderer();
-// @ts-ignore
-renderer.code = ({ text, lang }: { text: string; lang: string }) => {
-  const validLanguage = hljs.getLanguage(lang) ? lang : 'plaintext';
-  const highlighted = hljs.highlight(text, { language: validLanguage }).value;
-  // 添加行号
-  const lines = highlighted.split('\n');
-  const numberedLines = lines.map(line => 
-    `<span class="hljs-line">${line}</span>`
-  ).join('\n');
-  
-  return `<pre data-lang="${validLanguage}" class="hljs-line-numbers"><code class="hljs language-${validLanguage}">${numberedLines}</code></pre>`;
-};
-
-marked.use({ renderer });
-
-export function useMarkdownRender(markdownText: any) {
-  return computed(() => {
-    try {
-      // 处理表格风格注释
-      let md = markdownText.value.replace(/<!--table-style:(\w+)-->/g, (_m: any, style: string) => `<!--table-style:${style}-->`);
-      let html = marked.parse(
-        md.replace(/\$\$([\s\S]+?)\$\$/g, (match: any, p1: string) => {
-          try {
-            return `<div class="math-block">${katex.renderToString(p1, { displayMode: true, throwOnError: false })}</div>`;
-          } catch {
-            return match;
-          }
-        })
-      ) as string;
-      html = html.replace(/\$(.+?)\$/g, (match: any, p1: string) => {
-        if (/<div class="math-block">/.test(match)) return match;
-        try {
-          return katex.renderToString(p1, { throwOnError: false });
-        } catch {
-          return match;
-        }
-      });
-      // 表格风格渲染
-      html = html.replace(/<!--table-style:(\w+)-->([\s\S]*?)<\/table>/g, (_m: any, style: string, table: string) => {
-        return `<table class="md-${style}">${table}</table>`;
-      });
-      return html;
-    } catch (e) {
-      console.error('Markdown render error:', e);
-      return '<p style="color:red;">Markdown 渲染出错</p>';
+// Keep formatting and disabled GFM task checkboxes; remove active controls,
+// arbitrary CSS, SVG, and potentially local-file or executable URLs.
+DOMPurify.addHook('afterSanitizeAttributes', node => {
+  if (node.nodeName === 'INPUT') {
+    if (node.getAttribute('type') !== 'checkbox' || !node.hasAttribute('disabled')) {
+      node.remove();
     }
-  });
+  }
+  if (node.nodeName === 'IMG') {
+    const src = node.getAttribute('src');
+    if (src && !/^https?:\/\//i.test(src) &&
+        !/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(src)) {
+      node.removeAttribute('src');
+    }
+  }
+});
+
+export function renderMarkdown(source: string): string {
+  try {
+    const rendered = markdown.parse(source, { async: false })
+      .replace(/<!--table-style:(normal|striped|borderless)-->\s*<table>/g,
+        '<table class="md-$1">');
+
+    // The single sanitization boundary is shared by preview and print.
+    return DOMPurify.sanitize(rendered, {
+      USE_PROFILES: { html: true, mathMl: true },
+      FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'iframe',
+        'object', 'embed', 'base', 'meta', 'link', 'audio', 'video', 'source',
+        'track', 'template'],
+      FORBID_ATTR: ['style', 'srcset', 'ping', 'autofocus', 'contenteditable',
+        'form', 'formaction', 'xlink:href'],
+      ALLOW_DATA_ATTR: false,
+      ADD_ATTR: ['data-lang'],
+    });
+  } catch (error) {
+    console.error('Markdown render error:', error);
+    return '<p>Markdown 渲染出错</p>';
+  }
+}
+
+export function useMarkdownRender(markdownText: Ref<string>) {
+  return computed(() => renderMarkdown(markdownText.value));
 }

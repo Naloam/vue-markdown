@@ -34,7 +34,7 @@
           ref="previewRef"
           @scroll="handlePreviewScroll"
         >
-          <div v-html="renderedMarkdown"></div>
+          <div class="markdown-content" v-html="renderedMarkdown"></div>
           <WordCountBadge :content="markdownText" />
         </div>
       </div>
@@ -159,58 +159,9 @@ const handleSaveFile = () => {
   URL.revokeObjectURL(url);
 };
 
+// Print the existing sanitized preview, not a new document built from HTML.
 const handleExportPDF = () => {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) {
-    alert('请允许弹出窗口以导出PDF');
-    return;
-  }
-
-  printWindow.document.write(`
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>导出文档</title>
-      <style>
-        body {
-          font-family: system-ui, -apple-system, sans-serif;
-          line-height: 1.6;
-          padding: 2rem;
-          max-width: 800px;
-          margin: 0 auto;
-        }
-        pre {
-          background: #f6f8fa;
-          padding: 1rem;
-          border-radius: 6px;
-          overflow-x: auto;
-        }
-        code {
-          font-family: 'SFMono-Regular', Consolas, monospace;
-        }
-        @media print {
-          body {
-            padding: 0;
-          }
-          pre {
-            white-space: pre-wrap;
-          }
-        }
-      </style>
-    </head>
-    <body>
-      ${renderedMarkdown.value}
-    </body>
-    </html>
-  `);
-
-  printWindow.document.close();
-  printWindow.onload = () => {
-    printWindow.print();
-    printWindow.onafterprint = () => {
-      printWindow.close();
-    };
-  };
+  window.print();
 };
 
 // 侧边栏控制
