@@ -25,7 +25,7 @@ try {
     '',
     '<img src="file:///preview.png" onerror="window.fixtureMarker = true">',
     '',
-    '[link](https://example.com)',
+    '[link](https://example.invalid)',
   ].join('\n'));
   const preview = page.locator('.markdown-content');
   await preview.locator('math').waitFor();
@@ -33,9 +33,22 @@ try {
   assert.equal(await preview.locator('img').getAttribute('src'), null);
 
   const originalURL = page.url();
-  await preview.getByRole('link', { name: 'link' }).click();
+  // Observe Electron's cancelled navigation directly. Playwright's click
+  // navigation auto-wait otherwise waits for a navigation that cannot finish.
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents;
+    globalThis.testNavigation = new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(false), 5000);
+      contents.once('will-navigate', event => {
+        clearTimeout(timeout);
+        resolve(event.defaultPrevented);
+      });
+    });
+  });
+  await preview.getByRole('link', { name: 'link' }).evaluate(link => link.click());
+  assert.equal(await app.evaluate(() => globalThis.testNavigation), true);
   assert.equal(page.url(), originalURL);
-  assert.equal(await page.evaluate(() => window.open('https://example.com') === null), true);
+  assert.equal(await page.evaluate(() => window.open('https://example.invalid') === null), true);
   assert.equal(app.windows().length, 1);
 
   await page.evaluate(() => {
