@@ -7,10 +7,20 @@ function createWindow () {
     width: 1200,
     height: 800,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      webviewTag: false
     }
   });
+
+  // Opened Markdown must not navigate the privileged editor window or open
+  // another renderer. Printing uses the existing sanitized document.
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  win.webContents.session.setPermissionCheckHandler(() => false);
 
   if (isDev) {
     win.loadURL('http://localhost:5173');

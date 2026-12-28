@@ -131,11 +131,11 @@ function handleFormat(type: string) {
       break;
     case 'comment':
       if (selected) {
-        insert = lines.map(line => line ? '<span style="color:#888;">' + line + '</span>' : '').join('\n');
+        insert = lines.map(line => line ? '<span class="md-comment">' + line + '</span>' : '').join('\n');
         cursorStart = before.length;
         cursorEnd = before.length + insert.length;
       } else {
-        insert = '<span style="color:#888;"></span>';
+        insert = '<span class="md-comment"></span>';
         cursorStart = before.length + 22;
         cursorEnd = before.length + 22;
       }

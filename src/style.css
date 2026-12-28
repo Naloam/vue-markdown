@@ -524,3 +524,45 @@ pre::before {
   background: rgba(255, 255, 255, 0.1);
   color: #e0e0e0;
 }
+
+/* Markdown content is sanitized before preview and uses native MathML. */
+.markdown-content .md-comment { color: #888; }
+.markdown-content math[display="block"] { margin: 1em 0; }
+
+/* Print only the already-rendered document, including all overflow content. */
+@media print {
+  html, body, #app {
+    height: auto !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+    color: black !important;
+  }
+  .markdown-editor,
+  .markdown-editor .editor-container,
+  .markdown-editor .editor-preview-wrapper,
+  .markdown-editor .preview {
+    display: block !important;
+    height: auto !important;
+    min-width: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: black !important;
+  }
+  .markdown-editor > :not(.editor-container),
+  .markdown-editor .editor-container > :not(.editor-preview-wrapper),
+  .markdown-editor .editor-preview-wrapper > :not(.preview),
+  .markdown-editor .preview > :not(.markdown-content) {
+    display: none !important;
+  }
+  .markdown-editor .markdown-content pre {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+  }
+}

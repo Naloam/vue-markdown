@@ -13,14 +13,16 @@
 - **多语言支持**：可切换界面语言。
 - **表格风格**：支持自定义表格风格（普通/斑马/无边框）。
 - **分组/分块**：支持插入分组块，便于结构化文档。
-- **导出/保存**：支持保存为 .md 文件。
+- **导出/保存**：支持保存为 .md 文件，或通过系统打印对话框导出 PDF。
 
 ## 快速开始
 
 ### 1. 安装依赖
 
+建议使用 Node.js 24（Electron 45 需要 Node.js ≥ 22.12）。
+
 ```sh
-npm install
+npm ci
 ```
 
 ### 2. 本地开发
@@ -40,6 +42,7 @@ npm run build
 ### 4. Electron 桌面预览
 
 ```sh
+npm run build
 npm run electron:dev
 ```
 
@@ -50,6 +53,23 @@ npm run electron:build
 ```
 
 打包结果在 `dist_electron/` 目录下。
+
+## 安全与兼容性
+
+- 导入的 Markdown 视为不可信输入。预览先过滤 HTML，保留常见格式、禁用的任务列表复选框、表格及 MathML 数学公式；不保留脚本、事件属性、自定义行内 CSS、SVG 或本地文件图片。HTTP(S) 图片及常见栅格 data 图片仍可显示，远程图片会发出网络请求。
+- Electron 中关闭 Node 集成，启用上下文隔离、沙箱及 Web 安全，阻止文档打开新窗口和导航到外部页面；链接可复制到浏览器打开。
+- PDF 导出直接打印经过过滤的预览，避免重新把原始文档写入另一个窗口。
+
+## 测试
+
+```sh
+npm run build
+npx playwright install chromium
+npm test
+npm run test:desktop
+```
+
+最后一项需要已安装 Electron 且存在桌面环境。CI 分别验证浏览器预览和 Windows Electron/PDF/安装包构建，不发布安装包。
 
 ## 目录结构
 
@@ -74,6 +94,7 @@ Markdown/
 - [marked](https://marked.js.org/)
 - [highlight.js](https://highlightjs.org/)
 - [katex](https://katex.org/)
+- [DOMPurify](https://github.com/cure53/DOMPurify)
 
 ## 贡献与许可
 
