@@ -89,3 +89,63 @@ test('PDF export prints the sanitized preview, not the editor or another window'
   expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
   expect(pdf.length).toBeGreaterThan(1000);
 });
+
+test('opening a different file preserves existing text unless replacement is confirmed', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.confirm = () => {
+      document.body.dataset.confirmed = 'asked';
+      return document.body.dataset.allowReplacement === 'yes';
+    };
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('# Current unsaved text');
+  const openFile = async () => {
+    await page.getByText('文件', { exact: true }).hover();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+    ]);
+    await chooser.setFiles({
+      name: 'replacement.md', mimeType: 'text/markdown', buffer: Buffer.from('# Replacement'),
+    });
+  };
+  await openFile();
+  await expect(page.locator('body')).toHaveAttribute('data-confirmed', 'asked');
+  await expect(editor).toHaveValue('# Current unsaved text');
+  await expect(page.locator('.markdown-content h1')).toHaveText('Current unsaved text');
+
+  await page.evaluate(() => { document.body.dataset.allowReplacement = 'yes'; });
+  await editor.focus();
+  await openFile();
+  await expect(editor).toHaveValue('# Replacement');
+  await expect(page.locator('.markdown-content h1')).toHaveText('Replacement');
+});
+
+test('a pending file read cannot replace a subsequently created document', async ({ page }) => {
+  await page.addInitScript(() => {
+    const readAsText = FileReader.prototype.readAsText;
+    FileReader.prototype.readAsText = function (blob, encoding) {
+      document.body.dataset.readQueued = 'yes';
+      this.addEventListener('loadend', () => { document.body.dataset.readFinished = 'yes'; });
+      window.addEventListener('release-fixture-read', () => readAsText.call(this, blob, encoding), { once: true });
+    };
+    window.confirm = () => true;
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('# Existing');
+  await page.getByText('文件', { exact: true }).hover();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: 'slow.md', mimeType: 'text/markdown', buffer: Buffer.from('# Old file') });
+  await expect(page.locator('body')).toHaveAttribute('data-read-queued', 'yes');
+  await page.getByText('文件', { exact: true }).hover();
+  await page.getByText('新建 (Ctrl+N)', { exact: true }).click();
+  await editor.fill('# New document');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-fixture-read')));
+  await expect(page.locator('body')).toHaveAttribute('data-read-finished', 'yes');
+  await expect(editor).toHaveValue('# New document');
+});

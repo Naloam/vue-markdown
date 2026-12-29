@@ -122,10 +122,12 @@ function handleToolbarFormat(type: string) {
 }
 
 // 文件操作相关函数
+let fileReadSequence = 0;
 const handleNewFile = () => {
   if (markdownText.value && !confirm('当前文档未保存，是否确定新建？')) {
     return;
   }
+  fileReadSequence++;
   markdownText.value = '';
 };
 
@@ -138,9 +140,14 @@ const handleOpenFile = () => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     
+    const readSequence = ++fileReadSequence;
     const reader = new FileReader();
     reader.onload = (e) => {
-      const content = e.target?.result as string;
+      if (readSequence !== fileReadSequence) return;
+      const content = e.target?.result;
+      if (typeof content !== 'string') return;
+      if (markdownText.value && markdownText.value !== content &&
+          !confirm('当前文档有内容，是否确定打开新文件并替换？')) return;
       markdownText.value = content;
     };
     reader.readAsText(file);
