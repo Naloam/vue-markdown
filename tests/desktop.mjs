@@ -32,6 +32,18 @@ try {
   assert.equal(await preview.locator('[onerror]').count(), 0);
   assert.equal(await preview.locator('img').getAttribute('src'), null);
 
+  // Only the hosted test runner's synthetic clipboard is used.
+  await app.evaluate(({ clipboard }) => clipboard.writeText('# Desktop pasted fixture'));
+  const editor = page.locator('textarea.editor');
+  const originalText = await editor.inputValue();
+  await editor.focus();
+  await editor.selectText();
+  await page.keyboard.press('Control+v');
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '# Desktop pasted fixture');
+  await preview.getByRole('heading', { name: 'Desktop pasted fixture' }).waitFor();
+  // Restore the navigation fixture before checking renderer isolation.
+  await editor.fill(originalText);
+
   const originalURL = page.url();
   // Observe Electron's cancelled navigation directly. Playwright's click
   // navigation auto-wait otherwise waits for a navigation that cannot finish.

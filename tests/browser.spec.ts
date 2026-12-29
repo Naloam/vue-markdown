@@ -149,3 +149,16 @@ test('a pending file read cannot replace a subsequently created document', async
   await expect(page.locator('body')).toHaveAttribute('data-read-finished', 'yes');
   await expect(editor).toHaveValue('# New document');
 });
+
+test('native paste shortcut inserts clipboard text and updates the preview', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await page.evaluate(() => navigator.clipboard.writeText('# Pasted fixture'));
+  const editor = page.locator('textarea.editor');
+  await editor.fill('replace this');
+  await editor.focus();
+  await editor.selectText();
+  await page.keyboard.press('Control+v');
+  await expect(editor).toHaveValue('# Pasted fixture');
+  await expect(page.locator('.markdown-content h1')).toHaveText('Pasted fixture');
+});

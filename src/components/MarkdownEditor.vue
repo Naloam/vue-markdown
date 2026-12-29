@@ -230,8 +230,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
         document.execCommand('copy');
         break;
       case 'v':
-        e.preventDefault();
-        document.execCommand('paste');
+        // Clipboard paste is a native user gesture. Programmatic execCommand
+        // paste is blocked in ordinary browsers and sandboxed renderers.
         break;
       case 'f':
         e.preventDefault();
