@@ -162,3 +162,39 @@ test('native paste shortcut inserts clipboard text and updates the preview', asy
   await expect(editor).toHaveValue('# Pasted fixture');
   await expect(page.locator('.markdown-content h1')).toHaveText('Pasted fixture');
 });
+
+test('formatting shortcuts and menus invoke the toolbar in the production build', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('bold');
+  await editor.selectText();
+  await page.keyboard.press('Control+b');
+  await expect(editor).toHaveValue('**bold**');
+  await expect(page.locator('.markdown-content strong')).toHaveText('bold');
+
+  await editor.fill('italic');
+  await editor.selectText();
+  await page.keyboard.press('Control+i');
+  await expect(editor).toHaveValue('*italic*');
+  await expect(page.locator('.markdown-content em')).toHaveText('italic');
+
+  await editor.fill('underline');
+  await editor.selectText();
+  await page.keyboard.press('Control+u');
+  await expect(editor).toHaveValue('<u>underline</u>');
+  await expect(page.locator('.markdown-content u')).toHaveText('underline');
+
+  await editor.fill('heading');
+  await editor.selectText();
+  await page.getByText('段落', { exact: true }).hover();
+  await page.getByText('一级标题 (Ctrl+1)', { exact: true }).click();
+  await expect(editor).toHaveValue('# heading');
+  await expect(page.locator('.markdown-content h1')).toHaveText('heading');
+
+  await editor.fill('strike');
+  await editor.selectText();
+  await page.getByText('格式', { exact: true }).hover();
+  await page.getByText('删除线 (Ctrl+D)', { exact: true }).click();
+  await expect(editor).toHaveValue('~~strike~~');
+  await expect(page.locator('.markdown-content del')).toHaveText('strike');
+});

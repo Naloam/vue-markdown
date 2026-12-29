@@ -12,7 +12,7 @@
     </div>
     <div class="toolbar">
       <!-- 保留原有的 FormatToolbar，便于快捷操作 -->
-      <FormatToolbar textareaSelector=".editor" />
+      <FormatToolbar ref="toolbarRef" textareaSelector=".editor" />
     </div>
     <div class="editor-container">
       <Sidebar 
@@ -60,6 +60,7 @@ import WordCountBadge from './WordCountBadge.vue';
 const markdownText = ref('');
 const currentTheme = ref('light');
 const editorRef = ref<HTMLTextAreaElement | null>(null);
+const toolbarRef = ref<InstanceType<typeof FormatToolbar> | null>(null);
 const previewRef = ref<HTMLElement | null>(null);
 let isScrolling = false;
 
@@ -113,12 +114,7 @@ const handlePreviewScroll = (e: Event) => {
 
 // 工具栏格式化统一调用
 function handleToolbarFormat(type: string) {
-  // 触发 FormatToolbar 的 handleFormat
-  const toolbar: any = document.querySelector('.format-toolbar');
-  if (toolbar && toolbar.__vueParentComponent) {
-    const comp = toolbar.__vueParentComponent.exposed;
-    if (comp && comp.handleFormat) comp.handleFormat(type);
-  }
+  toolbarRef.value?.handleFormat(type);
 }
 
 // 文件操作相关函数
@@ -350,7 +346,7 @@ const menus = [
       { label: '斜体 (Ctrl+I)', action: () => handleToolbarFormat('italic') },
       { label: '下划线 (Ctrl+U)', action: () => handleToolbarFormat('underline') },
       { label: '高亮 (Ctrl+H)', action: () => handleToolbarFormat('highlight') },
-      { label: '删除线 (Ctrl+D)', action: () => handleToolbarFormat('strike') },
+      { label: '删除线 (Ctrl+D)', action: () => handleToolbarFormat('strikethrough') },
       { label: '上标 (Ctrl+Shift+U)', action: () => handleToolbarFormat('sup') },
       { label: '下标 (Ctrl+Shift+D)', action: () => handleToolbarFormat('sub') },
       { label: '注释 (Ctrl+Shift+C)', action: () => handleToolbarFormat('comment') },
