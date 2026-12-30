@@ -232,3 +232,76 @@ test('formatting remains in native undo and redo history', async ({ page }) => {
   await expect(editor).toHaveValue('heading');
   await expect(page.locator('.markdown-content h1')).toHaveCount(0);
 });
+
+test('find is literal, case-sensitive, and wraps through editor matches', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('a.b A.B a.b');
+  await editor.focus();
+  await page.keyboard.press('Control+f');
+  await page.getByRole('textbox', { name: '查找文本' }).fill('a.b');
+  await expect(page.getByText('2 处匹配', { exact: true })).toBeVisible();
+  const selection = () => editor.evaluate(el => {
+    const area = el as HTMLTextAreaElement;
+    return [area.selectionStart, area.selectionEnd];
+  });
+  await page.getByRole('button', { name: '下一处' }).click();
+  expect(await selection()).toEqual([0, 3]);
+  await page.getByRole('button', { name: '下一处' }).click();
+  expect(await selection()).toEqual([8, 11]);
+  await page.getByRole('button', { name: '下一处' }).click();
+  expect(await selection()).toEqual([0, 3]);
+  await page.getByRole('button', { name: '上一处' }).click();
+  expect(await selection()).toEqual([8, 11]);
+  await page.getByRole('textbox', { name: '查找文本' }).fill('not-found');
+  await expect(page.getByText('0 处匹配', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '下一处' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('search')).toHaveCount(0);
+});
+
+test('replace current and replace all update preview and preserve native undo', async ({ page }) => {
+  await page.goto('/');
+  const editor=page.locator('textarea.editor');
+  await editor.fill('');
+  await editor.focus();
+  await page.keyboard.insertText('# cat cat CAT');
+  await page.getByText('编辑', { exact: true }).hover();
+  await page.getByText('替换 (Ctrl+H)', { exact: true }).click();
+  const query=page.getByRole('textbox', { name: '查找文本' });
+  const replacement=page.getByRole('textbox', { name: '替换为' });
+  await query.fill('cat');
+  await replacement.fill('$&');
+  await page.getByRole('button',{name:'下一处'}).click();
+  await page.getByRole('button',{name:'替换当前'}).click();
+  await expect(editor).toHaveValue('# $& cat CAT');
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('# cat cat CAT');
+  await page.keyboard.press('Control+y');
+  await expect(editor).toHaveValue('# $& cat CAT');
+  await replacement.fill('');
+  await page.getByRole('button',{name:'全部替换'}).click();
+  await expect(editor).toHaveValue('# $&  CAT');
+  await expect(page.locator('.markdown-content h1')).toHaveText('$& CAT');
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('# $& cat CAT');
+  await page.keyboard.press('Control+y');
+  await expect(editor).toHaveValue('# $&  CAT');
+});
+
+test('finding a match in a long document reveals its selected position', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const text = 'begin\n' + 'ordinary line\n'.repeat(120) + 'unique needle\n';
+  await editor.fill(text);
+  await editor.evaluate(el => {
+    const area=el as HTMLTextAreaElement;
+    area.setSelectionRange(0,0);
+    area.scrollTop=0;
+  });
+  await page.keyboard.press('Control+f');
+  await page.getByRole('textbox',{name:'查找文本'}).fill('unique needle');
+  await page.getByRole('button',{name:'下一处'}).click();
+  expect(await editor.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(text.indexOf('unique needle'));
+  await expect.poll(() => editor.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+});

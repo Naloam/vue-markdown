@@ -48,6 +48,19 @@ try {
   await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '# Desktop pasted fixture');
   await page.keyboard.press('Control+y');
   await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '**# Desktop pasted fixture**');
+  // Search/replace is available in the sandboxed desktop renderer too.
+  await editor.fill('cat cat CAT');
+  await editor.focus();
+  await page.keyboard.press('Control+h');
+  await page.getByRole('textbox', { name: '查找文本' }).fill('cat');
+  await page.getByRole('textbox', { name: '替换为' }).fill('dog');
+  await page.getByRole('button', { name: '全部替换' }).click();
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === 'dog dog CAT');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === 'cat cat CAT');
+  await page.keyboard.press('Escape');
+  await page.getByRole('search').waitFor({ state: 'detached' });
+
   // Restore the navigation fixture before checking renderer isolation.
   await editor.fill(originalText);
 
