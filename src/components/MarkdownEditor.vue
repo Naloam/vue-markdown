@@ -14,6 +14,23 @@
       <!-- 保留原有的 FormatToolbar，便于快捷操作 -->
       <FormatToolbar ref="toolbarRef" textareaSelector=".editor" />
     </div>
+    <div v-if="showFind" class="find-panel" role="search" aria-label="文档查找与替换">
+      <label>查找文本
+        <input ref="findInputRef" v-model="findQuery" aria-label="查找文本"
+          @keydown.enter.prevent="findMatch($event.shiftKey)" />
+      </label>
+      <button type="button" :disabled="!matchStarts.length" @click="findMatch(true)">上一处</button>
+      <button type="button" :disabled="!matchStarts.length" @click="findMatch()">下一处</button>
+      <span role="status" aria-live="polite">{{ matchStarts.length }} 处匹配</span>
+      <template v-if="showReplace">
+        <label>替换为
+          <input v-model="replaceQuery" aria-label="替换为" />
+        </label>
+        <button type="button" :disabled="!matchStarts.length" @click="replaceCurrent">替换当前</button>
+        <button type="button" :disabled="!matchStarts.length" @click="replaceAll">全部替换</button>
+      </template>
+      <button type="button" @click="closeFind">关闭查找</button>
+    </div>
     <div class="editor-container">
       <Sidebar 
         :is-visible="showSidebar"
@@ -48,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import FormatToolbar from './FormatToolbar.vue';
 import { useMarkdownRender } from './useMarkdownRender';
 import { useI18n } from './useI18n';
@@ -117,6 +134,114 @@ function handleToolbarFormat(type: string) {
   toolbarRef.value?.handleFormat(type);
 }
 
+// Literal, case-sensitive search in the editable Markdown source.
+const showFind = ref(false);
+const showReplace = ref(false);
+const findQuery = ref('');
+const replaceQuery = ref('');
+const findInputRef = ref<HTMLInputElement | null>(null);
+const matchStarts = computed(() => {
+  const query = findQuery.value;
+  if (!query) return [];
+  // Textareas normalize line endings; their selection offsets refer to this text.
+  const text = markdownText.value.replace(/\r\n?/g, '\n');
+  const starts: number[] = [];
+  for (let pos = text.indexOf(query); pos !== -1; pos = text.indexOf(query, pos + query.length)) {
+    starts.push(pos);
+  }
+  return starts;
+});
+
+function openFind(replace = false) {
+  showFind.value = true;
+  showReplace.value = replace;
+  void nextTick(() => {
+    findInputRef.value?.focus();
+    findInputRef.value?.select();
+  });
+}
+
+function closeFind() {
+  showFind.value = false;
+  showReplace.value = false;
+  editorRef.value?.focus();
+}
+
+// setSelectionRange does not scroll a textarea to its selected text in Chromium.
+// Measure the matching line with an invisible, text-only mirror of its wrapping.
+function revealMatch(editor: HTMLTextAreaElement, start: number, end: number) {
+  const mirror = document.createElement('div');
+  const style = getComputedStyle(editor);
+  Object.assign(mirror.style, {
+    position: 'fixed', left: '-100000px', top: '0', visibility: 'hidden',
+    pointerEvents: 'none', width: `${editor.clientWidth}px`, boxSizing: 'border-box',
+    whiteSpace: 'pre-wrap', overflowWrap: 'break-word', padding: style.padding,
+    font: style.font, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing,
+    wordSpacing: style.wordSpacing, tabSize: style.tabSize, direction: style.direction,
+  });
+  mirror.setAttribute('aria-hidden', 'true');
+  const marker = document.createElement('span');
+  marker.textContent = editor.value.slice(start, end);
+  mirror.append(document.createTextNode(editor.value.slice(0, start)), marker,
+    document.createTextNode(editor.value.slice(end)));
+  document.body.append(mirror);
+  try {
+    const offset = marker.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
+    if (offset < editor.scrollTop || offset + marker.getBoundingClientRect().height > editor.scrollTop + editor.clientHeight) {
+      editor.scrollTop = Math.max(0, offset - editor.clientHeight / 2);
+    }
+  } finally {
+    mirror.remove();
+  }
+}
+
+function findMatch(previous = false) {
+  const editor = editorRef.value;
+  const starts = matchStarts.value;
+  if (!editor || !starts.length) return;
+  const start = previous
+    ? [...starts].reverse().find(pos => pos < editor.selectionStart) ?? starts[starts.length - 1]!
+    : starts.find(pos => pos >= editor.selectionEnd) ?? starts[0]!;
+  editor.focus();
+  editor.setSelectionRange(start, start + findQuery.value.length);
+  revealMatch(editor, start, start + findQuery.value.length);
+}
+
+function editSelection(editor: HTMLTextAreaElement, start: number, end: number, replacement: string) {
+  const original = editor.value;
+  const expected = original.slice(0, start) + replacement + original.slice(end);
+  if (original === expected) return;
+  editor.focus();
+  editor.setSelectionRange(start, end);
+  // A native edit transaction preserves Ctrl+Z/redo in supported renderers.
+  if (replacement) document.execCommand('insertText', false, replacement);
+  else document.execCommand('delete');
+  if (editor.value === original) {
+    editor.setRangeText(replacement, start, end, 'end');
+  }
+  markdownText.value = editor.value;
+  editor.setSelectionRange(start + replacement.length, start + replacement.length);
+}
+
+function replaceCurrent() {
+  const editor = editorRef.value;
+  if (!editor || !findQuery.value) return;
+  if (!matchStarts.value.includes(editor.selectionStart) ||
+      editor.value.slice(editor.selectionStart, editor.selectionEnd) !== findQuery.value) {
+    findMatch();
+    return;
+  }
+  editSelection(editor, editor.selectionStart, editor.selectionEnd, replaceQuery.value);
+}
+
+function replaceAll() {
+  const editor = editorRef.value;
+  if (!editor || !findQuery.value || !matchStarts.value.length) return;
+  // Split/join is literal: '$&' and other replacement tokens remain text.
+  const replacement = editor.value.split(findQuery.value).join(replaceQuery.value);
+  editSelection(editor, 0, editor.value.length, replacement);
+}
+
 // 文件操作相关函数
 let fileReadSequence = 0;
 const handleNewFile = () => {
@@ -181,6 +306,14 @@ const showWordCount = ref(false);
 
 // 添加键盘事件处理函数
 const handleKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && showFind.value) {
+    e.preventDefault();
+    closeFind();
+    return;
+  }
+  // Leave normal text input shortcuts alone while editing a search field.
+  if (e.target instanceof HTMLElement && e.target.closest('.find-panel') &&
+      !((e.ctrlKey || e.metaKey) && ['f', 'h'].includes(e.key.toLowerCase()))) return;
   // 检查是否按下了 Ctrl/Cmd 键
   const isCtrl = e.ctrlKey || e.metaKey;
   
@@ -231,11 +364,11 @@ const handleKeyDown = (e: KeyboardEvent) => {
         break;
       case 'f':
         e.preventDefault();
-        alert('请用 Ctrl+F 进行查找');
+        openFind();
         break;
       case 'h':
         e.preventDefault();
-        alert('请用 Ctrl+H 进行替换');
+        openFind(true);
         break;
       
       // 格式操作
@@ -321,8 +454,8 @@ const menus = [
       { label: '剪切 (Ctrl+X)', action: () => document.execCommand('cut') },
       { label: '复制 (Ctrl+C)', action: () => document.execCommand('copy') },
       { label: '粘贴 (Ctrl+V)', action: () => document.execCommand('paste') },
-      { label: '查找 (Ctrl+F)', action: () => { alert('请用 Ctrl+F 进行查找'); } },
-      { label: '替换 (Ctrl+H)', action: () => { alert('请用 Ctrl+H 进行替换'); } },
+      { label: '查找 (Ctrl+F)', action: () => openFind() },
+      { label: '替换 (Ctrl+H)', action: () => openFind(true) },
     ]
   },
   {
@@ -345,7 +478,7 @@ const menus = [
       { label: '加粗 (Ctrl+B)', action: () => handleToolbarFormat('bold') },
       { label: '斜体 (Ctrl+I)', action: () => handleToolbarFormat('italic') },
       { label: '下划线 (Ctrl+U)', action: () => handleToolbarFormat('underline') },
-      { label: '高亮 (Ctrl+H)', action: () => handleToolbarFormat('highlight') },
+      { label: '高亮', action: () => handleToolbarFormat('highlight') },
       { label: '删除线 (Ctrl+D)', action: () => handleToolbarFormat('strikethrough') },
       { label: '上标 (Ctrl+Shift+U)', action: () => handleToolbarFormat('sup') },
       { label: '下标 (Ctrl+Shift+D)', action: () => handleToolbarFormat('sub') },
@@ -468,6 +601,28 @@ const showLangPanel = () => {
   top: 0;
   z-index: 100;
 }
+.find-panel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--toolbar-bg, #f5f5f5);
+  color: var(--menu-text, #333);
+  border-bottom: 1px solid var(--border-color, #e0e0e0);
+}
+.find-panel + .editor-container { flex: 1; min-height: 0; }
+.find-panel label { display: flex; align-items: center; gap: 6px; }
+.find-panel input, .find-panel button {
+  border: 1px solid var(--border-color, #bdbdbd);
+  border-radius: 4px;
+  padding: 5px 8px;
+  color: inherit;
+  background: var(--dropdown-bg, #fff);
+}
+.find-panel input { max-width: 160px; min-width: 80px; }
+.find-panel button:disabled { opacity: 0.5; cursor: not-allowed; }
 .toolbar-icons {
   display: flex;
   align-items: center;
