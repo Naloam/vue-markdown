@@ -41,6 +41,13 @@ try {
   await page.keyboard.press('Control+v');
   await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '# Desktop pasted fixture');
   await preview.getByRole('heading', { name: 'Desktop pasted fixture' }).waitFor();
+  await editor.selectText();
+  await page.keyboard.press('Control+b');
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '**# Desktop pasted fixture**');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '# Desktop pasted fixture');
+  await page.keyboard.press('Control+y');
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '**# Desktop pasted fixture**');
   // Restore the navigation fixture before checking renderer isolation.
   await editor.fill(originalText);
 

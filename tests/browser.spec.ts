@@ -198,3 +198,37 @@ test('formatting shortcuts and menus invoke the toolbar in the production build'
   await expect(editor).toHaveValue('~~strike~~');
   await expect(page.locator('.markdown-content del')).toHaveText('strike');
 });
+
+test('formatting remains in native undo and redo history', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('');
+  await editor.focus();
+  await page.keyboard.insertText('fixture');
+  await editor.selectText();
+  await page.keyboard.press('Control+b');
+  await expect(editor).toHaveValue('**fixture**');
+  await expect(page.locator('.markdown-content strong')).toHaveText('fixture');
+
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('fixture');
+  await expect(page.locator('.markdown-content strong')).toHaveCount(0);
+
+  await page.keyboard.press('Control+y');
+  await expect(editor).toHaveValue('**fixture**');
+  await expect(page.locator('.markdown-content strong')).toHaveText('fixture');
+
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('fixture');
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('');
+
+  await page.keyboard.insertText('heading');
+  await editor.selectText();
+  await page.getByText('段落', { exact: true }).hover();
+  await page.getByText('一级标题 (Ctrl+1)', { exact: true }).click();
+  await expect(editor).toHaveValue('# heading');
+  await page.keyboard.press('Control+z');
+  await expect(editor).toHaveValue('heading');
+  await expect(page.locator('.markdown-content h1')).toHaveCount(0);
+});

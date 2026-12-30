@@ -303,10 +303,17 @@ function handleFormat(type: string) {
       cursorStart = before.length;
       cursorEnd = before.length + insert.length;
   }
-  textarea.value = before + insert + after;
   textarea.focus();
+  textarea.setSelectionRange(start, end);
+  // Replace the selected text through the native editing transaction so that
+  // the toolbar operation participates in the browser's undo/redo history.
+  // A direct assignment to textarea.value clears that history in Chromium.
+  if (insert !== selected && !document.execCommand('insertText', false, insert)) {
+    // Keep formatting usable in browsers without insertText support.
+    textarea.value = before + insert + after;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   textarea.setSelectionRange(cursorStart, cursorEnd);
-  textarea.dispatchEvent(new Event('input'));
 }
 
 defineExpose({
