@@ -421,3 +421,51 @@ test('outline jumps to the selected rendered occurrence of duplicate headings', 
   await expect.poll(() => preview.evaluate(el => el.scrollTop)).toBeLessThan(120);
   await expect(headings.nth(0)).toBeInViewport();
 });
+
+test('rapid scroll updates synchronize the final position in both directions', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('# Heading\n\n' + 'A longer paragraph of text.\n\n'.repeat(150));
+  await page.waitForTimeout(100);
+  const positions = await page.evaluate(async () => {
+    const editor = document.querySelector<HTMLElement>('.editor')!;
+    const preview = document.querySelector<HTMLElement>('.preview')!;
+    const ratio = (el: HTMLElement) => el.scrollTop / (el.scrollHeight - el.clientHeight);
+    const scroll = (el: HTMLElement, fraction: number) => {
+      el.scrollTop = fraction * (el.scrollHeight - el.clientHeight);
+      el.dispatchEvent(new Event('scroll'));
+    };
+    scroll(editor, 0.2);
+    scroll(editor, 0.8);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const forward = [ratio(editor), ratio(preview)];
+    scroll(preview, 0.6);
+    scroll(preview, 0.3);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return { forward, reverse: [ratio(preview), ratio(editor)] };
+  });
+  expect(positions.forward[0]).toBeCloseTo(0.8, 2);
+  expect(positions.forward[1]).toBeCloseTo(0.8, 2);
+  expect(positions.reverse[0]).toBeCloseTo(0.3, 2);
+  expect(positions.reverse[1]).toBeCloseTo(0.3, 2);
+});
+
+test('non-scrollable preview does not reset a long source document', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('A short paragraph\n' + '\n'.repeat(200));
+  await page.waitForTimeout(100);
+  const positions = await page.evaluate(async () => {
+    const editor = document.querySelector<HTMLElement>('.editor')!;
+    const preview = document.querySelector<HTMLElement>('.preview')!;
+    editor.scrollTop = editor.scrollHeight;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const before = editor.scrollTop;
+    preview.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return { before, after: editor.scrollTop, previewRange: preview.scrollHeight - preview.clientHeight };
+  });
+  expect(positions.previewRange).toBe(0);
+  expect(positions.before).toBeGreaterThan(0);
+  expect(positions.after).toBe(positions.before);
+});

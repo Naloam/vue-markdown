@@ -93,7 +93,7 @@ const currentTheme = ref('light');
 const editorRef = ref<HTMLTextAreaElement | null>(null);
 const toolbarRef = ref<InstanceType<typeof FormatToolbar> | null>(null);
 const previewRef = ref<HTMLElement | null>(null);
-let isScrolling = false;
+const syncedScrollPositions = new WeakMap<HTMLElement, number>();
 
 // 多语言
 const { t } = useI18n();
@@ -130,42 +130,33 @@ function navigateHeading(index: number) {
 const { setStyle } = useHighlightStyle();
 setStyle('github');
 
-// 处理编辑器滚动
-const handleEditorScroll = (e: Event) => {
-  if (isScrolling) return;
-  isScrolling = true;
-  
-  const editor = e.target as HTMLTextAreaElement;
-  const preview = previewRef.value;
-  if (!preview) return;
+// Ignore only the scroll position we set on the other pane. A timer-based
+// global lock drops genuine scroll events during fast wheel/trackpad input.
+function syncScroll(source: HTMLElement, target: HTMLElement | null) {
+  if (syncedScrollPositions.get(source) === source.scrollTop) return;
+  syncedScrollPositions.delete(source);
+  if (!target) return;
 
-  const editorScrollPercent = editor.scrollTop / (editor.scrollHeight - editor.clientHeight);
-  const previewScrollTop = editorScrollPercent * (preview.scrollHeight - preview.clientHeight);
-  
-  preview.scrollTop = previewScrollTop;
-  
-  setTimeout(() => {
-    isScrolling = false;
-  }, 50);
+  const sourceRange = source.scrollHeight - source.clientHeight;
+  const targetRange = target.scrollHeight - target.clientHeight;
+  // A non-scrollable pane has no meaningful scroll ratio.
+  if (sourceRange <= 0 || targetRange <= 0) return;
+
+  const ratio = Math.max(0, Math.min(1, source.scrollTop / sourceRange));
+  const previous = target.scrollTop;
+  target.scrollTop = ratio * targetRange;
+  if (target.scrollTop !== previous) {
+    // Record the actual browser-clamped/rounded position, not our request.
+    syncedScrollPositions.set(target, target.scrollTop);
+  }
+}
+
+const handleEditorScroll = (e: Event) => {
+  syncScroll(e.target as HTMLTextAreaElement, previewRef.value);
 };
 
-// 处理预览区域滚动
 const handlePreviewScroll = (e: Event) => {
-  if (isScrolling) return;
-  isScrolling = true;
-  
-  const preview = e.target as HTMLElement;
-  const editor = editorRef.value;
-  if (!editor) return;
-
-  const previewScrollPercent = preview.scrollTop / (preview.scrollHeight - preview.clientHeight);
-  const editorScrollTop = previewScrollPercent * (editor.scrollHeight - editor.clientHeight);
-  
-  editor.scrollTop = editorScrollTop;
-  
-  setTimeout(() => {
-    isScrolling = false;
-  }, 50);
+  syncScroll(e.target as HTMLElement, editorRef.value);
 };
 
 // 工具栏格式化统一调用
