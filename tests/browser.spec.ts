@@ -391,3 +391,33 @@ test('a download request alone does not clear the warning', async ({ page }) => 
     return event.defaultPrevented;
   })).toBe(true);
 });
+
+test('outline tracks actual rendered headings, including setext, inline formatting and edits', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const outline = page.locator('.outline-item');
+  await editor.fill('# **First**\n\n```md\n## Not a heading\n```\n\nSetext title\n------------\n\n### Final ###');
+  await expect(outline).toHaveText(['First', 'Setext title', 'Final']);
+  await expect(outline.nth(1)).toHaveClass(/level-2/);
+  await editor.fill('> ## Quoted title\n\nNew **heading**\n======');
+  await expect(outline).toHaveText(['Quoted title', 'New heading']);
+  await editor.fill('Plain paragraph');
+  await expect(outline).toHaveCount(0);
+});
+
+test('outline jumps to the selected rendered occurrence of duplicate headings', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('# Same\n\n' + 'Long paragraph of text.\n\n'.repeat(90) + '# Same\n\n' + 'Tail.\n\n'.repeat(40));
+  const outline = page.locator('.outline-item');
+  const preview = page.locator('.preview');
+  const headings = page.locator('.markdown-content h1');
+  await expect(outline).toHaveText(['Same', 'Same']);
+  await preview.evaluate(el => { el.scrollTop = 0; });
+  await outline.nth(1).click();
+  await expect.poll(() => preview.evaluate(el => el.scrollTop)).toBeGreaterThan(1000);
+  await expect(headings.nth(1)).toBeInViewport();
+  await outline.nth(0).click();
+  await expect.poll(() => preview.evaluate(el => el.scrollTop)).toBeLessThan(120);
+  await expect(headings.nth(0)).toBeInViewport();
+});

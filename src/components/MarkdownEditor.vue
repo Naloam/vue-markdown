@@ -34,7 +34,8 @@
     <div class="editor-container">
       <Sidebar 
         :is-visible="showSidebar"
-        :markdown-content="markdownText"
+        :headings="outlineHeadings"
+        @navigate-heading="navigateHeading"
         @open-document="handleOpenDocument"
         @open-file="handleOpenFile"
       />
@@ -51,7 +52,7 @@
           ref="previewRef"
           @scroll="handlePreviewScroll"
         >
-          <div class="markdown-content" v-html="renderedMarkdown"></div>
+          <div ref="previewContentRef" class="markdown-content" v-html="renderedMarkdown"></div>
           <WordCountBadge :content="markdownText" />
         </div>
       </div>
@@ -99,6 +100,31 @@ const { t } = useI18n();
 
 // markdown 渲染
 const renderedMarkdown = useMarkdownRender(markdownText);
+const previewContentRef = ref<HTMLElement | null>(null);
+const headingSelector = 'h1,h2,h3,h4,h5,h6';
+const outlineHeadings = ref<Array<{ index: number; level: number; text: string }>>([]);
+
+// Derive the outline from the current sanitized preview, not from source-line
+// regexes: Setext, nested headings and inline formatting then agree with the
+// renderer, while fenced code does not produce phantom entries.
+watch([renderedMarkdown, previewContentRef], () => {
+  const elements = previewContentRef.value?.querySelectorAll<HTMLElement>(headingSelector);
+  outlineHeadings.value = Array.from(elements ?? [], (element, index) => ({
+    index,
+    level: Number(element.tagName.slice(1)),
+    text: element.textContent?.trim() || '(空标题)',
+  }));
+}, { flush: 'post', immediate: true });
+
+function navigateHeading(index: number) {
+  const preview = previewRef.value;
+  const heading = previewContentRef.value?.querySelectorAll<HTMLElement>(headingSelector)[index];
+  if (!preview || !heading) return;
+  // Scope navigation to the current preview and target the exact occurrence
+  // rather than trusting author-supplied IDs or duplicate heading text.
+  preview.scrollTop += heading.getBoundingClientRect().top -
+    preview.getBoundingClientRect().top - 12;
+}
 
 // 动态加载代码高亮样式
 const { setStyle } = useHighlightStyle();

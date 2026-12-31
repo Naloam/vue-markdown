@@ -14,14 +14,15 @@
       <div class="sidebar-content">
         <!-- 大纲视图 -->
         <div v-show="currentTab === 'outline'" class="outline-view">
-          <div 
-            v-for="heading in headings" 
-            :key="heading.id"
+          <button
+            type="button"
+            v-for="heading in headings"
+            :key="heading.index"
             :class="['outline-item', `level-${heading.level}`]"
-            @click="scrollToHeading(heading.id)"
+            @click="emit('navigateHeading', heading.index)"
           >
             {{ heading.text }}
-          </div>
+          </button>
         </div>
   
         <!-- 文档列表视图 -->
@@ -57,14 +58,15 @@
   </template>
   
   <script setup lang="ts">
-  import { ref, computed } from 'vue';
+  import { ref } from 'vue';
   
-  const props = defineProps<{
+  defineProps<{
     isVisible: boolean;
-    markdownContent: string;
+    headings: Array<{ index: number; level: number; text: string }>;
   }>();
   
   const emit = defineEmits<{
+    (e: 'navigateHeading', index: number): void;
     (e: 'openDocument', doc: any): void;
     (e: 'openFile', file: any): void;
   }>();
@@ -78,26 +80,6 @@
     { id: 'documents', label: '文档列表' },
     { id: 'files', label: '文件树' }
   ];
-  
-  // 解析大纲
-  const headings = computed(() => {
-    const lines = props.markdownContent.split('\n');
-    const result = [];
-    let id = 1;
-  
-    for (const line of lines) {
-      const match = line.match(/^(#{1,6})\s+(.+)$/);
-      if (match) {
-        result.push({
-          id: `heading-${id++}`,
-          level: match[1].length,
-          text: match[2]
-        });
-      }
-    }
-  
-    return result;
-  });
   
   // 示例文档列表数据
   const documents = ref([
@@ -127,14 +109,6 @@
       ]
     }
   ]);
-  
-  // 滚动到指定标题
-  const scrollToHeading = (id: string) => {
-    const element = document.getElementById(id);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
   
   // 打开文档
   const openDocument = (doc: any) => {
@@ -194,6 +168,12 @@
   
   /* 大纲样式 */
   .outline-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    overflow-wrap: anywhere;
     padding: 4px 8px;
     cursor: pointer;
     font-size: 14px;
