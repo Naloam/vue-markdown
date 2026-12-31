@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import FormatToolbar from './FormatToolbar.vue';
 import { useMarkdownRender } from './useMarkdownRender';
 import { useI18n } from './useI18n';
@@ -75,6 +75,19 @@ import WordCount from './WordCount.vue';
 import WordCountBadge from './WordCountBadge.vue';
 
 const markdownText = ref('');
+// A successfully opened file or a new empty document is a known baseline.
+// A browser download may be cancelled; clicking Save is not proof of persistence.
+const documentBaseline = ref('');
+const hasChanges = computed(() => markdownText.value !== documentBaseline.value);
+const confirmBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasChanges.value) return;
+  event.preventDefault();
+  event.returnValue = '修改可能尚未保存';
+};
+watch(hasChanges, dirty => {
+  if (dirty) window.addEventListener('beforeunload', confirmBeforeUnload);
+  else window.removeEventListener('beforeunload', confirmBeforeUnload);
+}, { flush: 'sync' });
 const currentTheme = ref('light');
 const editorRef = ref<HTMLTextAreaElement | null>(null);
 const toolbarRef = ref<InstanceType<typeof FormatToolbar> | null>(null);
@@ -245,10 +258,11 @@ function replaceAll() {
 // 文件操作相关函数
 let fileReadSequence = 0;
 const handleNewFile = () => {
-  if (markdownText.value && !confirm('当前文档未保存，是否确定新建？')) {
+  if (hasChanges.value && !confirm('当前文档有修改，可能尚未保存。是否确定新建？')) {
     return;
   }
   fileReadSequence++;
+  documentBaseline.value = '';
   markdownText.value = '';
 };
 
@@ -267,8 +281,9 @@ const handleOpenFile = () => {
       if (readSequence !== fileReadSequence) return;
       const content = e.target?.result;
       if (typeof content !== 'string') return;
-      if (markdownText.value && markdownText.value !== content &&
-          !confirm('当前文档有内容，是否确定打开新文件并替换？')) return;
+      if (hasChanges.value && markdownText.value !== content &&
+          !confirm('当前文档有修改，可能尚未保存。是否确定打开新文件并替换？')) return;
+      documentBaseline.value = content;
       markdownText.value = content;
     };
     reader.readAsText(file);
@@ -396,6 +411,7 @@ onMounted(() => {
 // 组件卸载时移除事件监听
 onUnmounted(() => {
   document.removeEventListener('keydown', handleKeyDown);
+  window.removeEventListener('beforeunload', confirmBeforeUnload);
 });
 
 // 更新快捷键说明的文本

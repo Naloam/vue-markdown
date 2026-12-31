@@ -305,3 +305,89 @@ test('finding a match in a long document reveals its selected position', async (
   expect(await editor.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(text.indexOf('unique needle'));
   await expect.poll(() => editor.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 });
+
+test('warns before leaving edited text, including empty edits to an opened file', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const wouldWarn = () => page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(await wouldWarn()).toBe(false);
+  await editor.fill('draft');
+  expect(await wouldWarn()).toBe(true);
+  await editor.fill('');
+  expect(await wouldWarn()).toBe(false);
+  await editor.focus();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  await chooser.setFiles({ name: 'loaded.md', mimeType: 'text/markdown', buffer: Buffer.from('loaded') });
+  await expect(editor).toHaveValue('loaded');
+  expect(await wouldWarn()).toBe(false);
+  await editor.fill('');
+  expect(await wouldWarn()).toBe(true);
+  await editor.fill('loaded');
+  expect(await wouldWarn()).toBe(false);
+});
+
+test('cancelled reload preserves the draft; confirmed reload clears it', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.click();
+  await editor.fill('keep my changes');
+  const dismiss = page.waitForEvent('dialog', { timeout: 4000 }).then(async dialog => {
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+  });
+  await Promise.all([dismiss, page.reload({ timeout: 5000 }).catch(() => {})]);
+  await expect(editor).toHaveValue('keep my changes');
+
+  const accept = page.waitForEvent('dialog', { timeout: 4000 }).then(async dialog => {
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.accept();
+  });
+  await Promise.all([accept, page.reload()]);
+  await expect(editor).toHaveValue('');
+});
+
+test('opening or creating after a clean import needs no confirmation, but deleted text does', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.confirm = () => {
+      document.body.dataset.confirmed = 'yes';
+      return false;
+    };
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  async function open(text: string) {
+    await editor.focus();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+    await chooser.setFiles({ name: 'fixture.md', mimeType: 'text/markdown', buffer: Buffer.from(text) });
+  }
+  await open('first');
+  await expect(editor).toHaveValue('first');
+  await open('second');
+  await expect(editor).toHaveValue('second');
+  await expect(page.locator('body')).not.toHaveAttribute('data-confirmed', 'yes');
+  await editor.fill('');
+  await open('third');
+  await expect(page.locator('body')).toHaveAttribute('data-confirmed', 'yes');
+  await expect(editor).toHaveValue('');
+  await editor.fill('second');
+  await editor.focus();
+  await page.keyboard.press('Control+n');
+  await expect(editor).toHaveValue('');
+});
+
+test('a download request alone does not clear the warning', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('download may be cancelled');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(download.suggestedFilename()).toBe('文档.md');
+  expect(await page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  })).toBe(true);
+});

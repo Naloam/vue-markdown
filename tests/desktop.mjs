@@ -94,7 +94,40 @@ try {
   });
   assert.equal(pdf.header, '%PDF-');
   assert.ok(pdf.size > 1000);
+  // Real desktop close attempt through BrowserWindow; stub only the native
+  // dialog selection so CI can test both decisions without manual interaction.
+  await editor.click();
+  await editor.fill('Keep this unsaved desktop draft');
+  const refused = await app.evaluate(async ({ BrowserWindow, dialog }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    globalThis.testUnloadChoices = [];
+    dialog.showMessageBoxSync = (_win, options) => {
+      globalThis.testUnloadChoices.push({ defaultId: options.defaultId, cancelId: options.cancelId });
+      return 0;
+    };
+    const veto = new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(false), 5000);
+      win.webContents.once('will-prevent-unload', () => {
+        clearTimeout(timeout);
+        resolve(true);
+      });
+    });
+    win.close();
+    return await veto;
+  });
+  assert.equal(refused, true);
+  assert.deepEqual(await app.evaluate(() => globalThis.testUnloadChoices), [{ defaultId: 0, cancelId: 0 }]);
+  assert.equal(await editor.inputValue(), 'Keep this unsaved desktop draft');
+
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    dialog.showMessageBoxSync = () => 1;
+    BrowserWindow.getAllWindows()[0].webContents.reload();
+  });
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '');
+  assert.equal(await editor.inputValue(), '');
   console.log('Electron isolation, navigation, preview, and PDF smoke passed');
 } finally {
+  // Tests can fail with intentionally dirty fixture text; avoid a modal stall.
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
   await app.close();
 }
