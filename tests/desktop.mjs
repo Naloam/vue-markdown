@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { _electron as electron } from 'playwright';
 
+// Keep a failed native smoke test from blocking the hosted runner for 20 minutes.
+const watchdog = setTimeout(() => { console.error('Desktop smoke timed out'); process.exit(1); }, 120_000);
 const app = await electron.launch({
   args: ['.'],
   env: { ...process.env, NODE_ENV: 'production' },
 });
 try {
+  // Install the synthetic decision before *any* dirty navigation can occur.
+  // The application still receives the real will-prevent-unload event.
+  await app.evaluate(({ dialog }) => {
+    globalThis.testUnloadChoice = 1;
+    globalThis.testUnloadChoices = [];
+    dialog.showMessageBoxSync = (_win, options) => {
+      globalThis.testUnloadChoices.push({ defaultId: options.defaultId, cancelId: options.cancelId });
+      return globalThis.testUnloadChoice;
+    };
+  });
   const page = await app.firstWindow();
   await page.locator('textarea.editor').waitFor({ timeout: 30_000 });
   const prefs = await app.evaluate(({ BrowserWindow }) =>
@@ -61,6 +73,36 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('search').waitFor({ state: 'detached' });
 
+  // Real desktop close attempt through BrowserWindow; stub only the native
+  // dialog selection so CI can test both decisions without manual interaction.
+  await editor.click();
+  await editor.fill('Keep this unsaved desktop draft');
+  console.log('Testing desktop unload guard');
+  const refused = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    globalThis.testUnloadChoices = [];
+    globalThis.testUnloadChoice = 0;
+    const veto = new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(false), 5000);
+      win.webContents.once('will-prevent-unload', () => {
+        clearTimeout(timeout);
+        resolve(true);
+      });
+    });
+    win.close();
+    return await veto;
+  });
+  assert.equal(refused, true);
+  assert.deepEqual(await app.evaluate(() => globalThis.testUnloadChoices), [{ defaultId: 0, cancelId: 0 }]);
+  assert.equal(await editor.inputValue(), 'Keep this unsaved desktop draft');
+
+  await app.evaluate(({ BrowserWindow }) => {
+    globalThis.testUnloadChoice = 1;
+    BrowserWindow.getAllWindows()[0].webContents.reload();
+  });
+  await page.waitForFunction(() => document.querySelector('textarea.editor')?.value === '');
+  assert.equal(await editor.inputValue(), '');
+
   // Restore the navigation fixture before checking renderer isolation.
   await editor.fill(originalText);
 
@@ -96,5 +138,8 @@ try {
   assert.ok(pdf.size > 1000);
   console.log('Electron isolation, navigation, preview, and PDF smoke passed');
 } finally {
+  // Tests can fail with intentionally dirty fixture text; avoid a modal stall.
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
   await app.close();
+  clearTimeout(watchdog);
 }
