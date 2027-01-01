@@ -4,64 +4,42 @@
       <span>字数统计</span>
       <button class="close-btn" @click="$emit('close')">×</button>
     </div>
-    <div class="word-count-content">
+    <div class="word-count-content" title="统计编辑器中的 Markdown 源文，换行按 LF 计算">
       <div class="stat-item">
         <span class="label">字符数（含空格）：</span>
-        <span class="value">{{ charCount }}</span>
+        <span class="value">{{ stats.charCount }}</span>
       </div>
       <div class="stat-item">
         <span class="label">字符数（不含空格）：</span>
-        <span class="value">{{ charCountNoSpace }}</span>
+        <span class="value">{{ stats.charCountNoSpace }}</span>
       </div>
       <div class="stat-item">
         <span class="label">单词数：</span>
-        <span class="value">{{ wordCount }}</span>
+        <span class="value">{{ stats.wordCount }}</span>
       </div>
       <div class="stat-item">
         <span class="label">行数：</span>
-        <span class="value">{{ lineCount }}</span>
+        <span class="value">{{ stats.lineCount }}</span>
       </div>
       <div class="stat-item">
         <span class="label">段落数：</span>
-        <span class="value">{{ paragraphCount }}</span>
+        <span class="value">{{ stats.paragraphCount }}</span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import type { TextStats } from './textStats';
 
-const props = defineProps<{
-  content: string;
+defineProps<{
+  stats: TextStats;
   isVisible: boolean;
 }>();
 
 defineEmits<{
   (e: 'close'): void;
 }>();
-
-// 计算字符数（含空格）
-const charCount = computed(() => props.content.length);
-
-// 计算字符数（不含空格）
-const charCountNoSpace = computed(() => props.content.replace(/\s/g, '').length);
-
-// 计算单词数（英文单词）
-const wordCount = computed(() => {
-  const words = props.content.match(/\b\w+\b/g);
-  return words ? words.length : 0;
-});
-
-// 计算行数
-const lineCount = computed(() => {
-  return props.content.split('\n').length;
-});
-
-// 计算段落数
-const paragraphCount = computed(() => {
-  return props.content.split(/\n\s*\n/).filter(p => p.trim().length > 0).length;
-});
 </script>
 
 <style scoped>

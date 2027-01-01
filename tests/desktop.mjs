@@ -73,6 +73,16 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('search').waitFor({ state: 'detached' });
 
+  // Unicode statistics and the advertised shortcut also work in Electron.
+  await editor.fill('𠮷 e\u0301 👩‍💻');
+  await editor.focus();
+  assert.equal(await page.locator('.word-count-badge .count').textContent(), '5');
+  await page.keyboard.press('Control+Shift+w');
+  await page.locator('.word-count').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.word-count .stat-item .value').first().textContent(), '5');
+  await page.keyboard.press('Control+Shift+w');
+  await page.locator('.word-count').waitFor({ state: 'hidden' });
+
   // Real desktop close attempt through BrowserWindow; stub only the native
   // dialog selection so CI can test both decisions without manual interaction.
   await editor.click();

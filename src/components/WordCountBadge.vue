@@ -1,13 +1,13 @@
 <template>
   <div class="word-count-badge">
-    <span class="count">{{ content.length }}</span>
+    <span class="count">{{ count }}</span>
     <span class="label">字</span>
   </div>
 </template>
 
 <script setup lang="ts">
 defineProps<{
-  content: string;
+  count: number;
 }>();
 </script>
 

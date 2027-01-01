@@ -561,3 +561,47 @@ test.describe('custom table input', () => {
   });
 
 });
+
+test('character statistics count Unicode graphemes rather than UTF-16 units', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.fill('汉𠮷 e\u0301 👨‍👩‍👧‍👦\nA');
+  await expect(page.locator('.word-count-badge .count')).toHaveText('8');
+  await page.locator('.menubar .menu-item').filter({ hasText: '视图' }).hover();
+  await page.getByText('字数统计窗口 (Ctrl+Shift+W)', { exact: true }).click();
+  const panel = page.locator('.word-count');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.stat-item .value')).toHaveText(['8', '5', '2', '2', '1']);
+  await editor.fill('🙂🙂');
+  await expect(page.locator('.word-count-badge .count')).toHaveText('2');
+  await expect(panel.locator('.stat-item .value').first()).toHaveText('2');
+});
+
+test('loaded CRLF and CR line endings match visible editor statistics', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.menubar .menu-item').filter({ hasText: '文件' }).hover();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+  ]);
+  await chooser.setFiles({
+    name: 'line-endings.md', mimeType: 'text/markdown', buffer: Buffer.from('甲\r\n乙\r丙\r\n\r\n丁'),
+  });
+  await expect(page.locator('textarea.editor')).toHaveValue('甲\n乙\n丙\n\n丁');
+  await expect(page.locator('.word-count-badge .count')).toHaveText('8');
+  await page.locator('.menubar .menu-item').filter({ hasText: '视图' }).hover();
+  await page.getByText('字数统计窗口 (Ctrl+Shift+W)', { exact: true }).click();
+  await expect(page.locator('.word-count .stat-item .value')).toHaveText(['8', '4', '0', '5', '2']);
+});
+
+test('advertised Ctrl/Cmd Shift W opens and closes character statistics', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('textarea.editor').fill('abc');
+  await page.keyboard.press('Control+Shift+w');
+  await expect(page.locator('.word-count')).toBeVisible({ timeout: 1000 });
+  await page.keyboard.press('Meta+Shift+w');
+  await expect(page.locator('.word-count')).toBeHidden();
+  await page.keyboard.press('Control+w');
+  await expect(page.locator('.word-count')).toBeHidden();
+  await expect(page.locator('textarea.editor')).toHaveValue('abc');
+});

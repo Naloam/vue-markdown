@@ -53,12 +53,12 @@
           @scroll="handlePreviewScroll"
         >
           <div ref="previewContentRef" class="markdown-content" v-html="renderedMarkdown"></div>
-          <WordCountBadge :content="markdownText" />
+          <WordCountBadge :count="textStats.charCount" />
         </div>
       </div>
     </div>
     <WordCount 
-      :content="markdownText"
+      :stats="textStats"
       :is-visible="showWordCount"
       @close="showWordCount = false"
     />
@@ -74,8 +74,10 @@ import { useHighlightStyle } from './useHighlightStyle';
 import Sidebar from './Sidebar.vue';
 import WordCount from './WordCount.vue';
 import WordCountBadge from './WordCountBadge.vue';
+import { countText } from './textStats';
 
 const markdownText = ref('');
+const textStats = computed(() => countText(markdownText.value));
 // A successfully opened file or a new empty document is a known baseline.
 // A browser download may be cancelled; clicking Save is not proof of persistence.
 const documentBaseline = ref('');
@@ -403,6 +405,12 @@ const handleKeyDown = (e: KeyboardEvent) => {
         openFind(true);
         break;
       
+      case 'w':
+        if (e.shiftKey) {
+          e.preventDefault();
+          showWordCount.value = !showWordCount.value;
+        }
+        break;
       // 格式操作
       case 'b':
         e.preventDefault();
