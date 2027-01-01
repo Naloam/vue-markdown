@@ -78,10 +78,30 @@ import { countText } from './textStats';
 
 const markdownText = ref('');
 const textStats = computed(() => countText(markdownText.value));
-// A successfully opened file or a new empty document is a known baseline.
-// A browser download may be cancelled; clicking Save is not proof of persistence.
+// Textarea values and selection offsets always use LF. Keep the decoded
+// original alongside its normalized baseline so native undo can return to
+// a clean document without losing the original line-ending convention.
+const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n');
 const documentBaseline = ref('');
-const hasChanges = computed(() => markdownText.value !== documentBaseline.value);
+const normalizedBaseline = computed(() => normalizeLineEndings(documentBaseline.value));
+// A browser download may be cancelled; clicking Save is not proof of persistence.
+const hasChanges = computed(() => markdownText.value !== normalizedBaseline.value);
+
+function textForDownload(): string {
+  // Preserve the exact decoded original (even mixed endings) until changed,
+  // including when the user undoes edits back to the visible baseline.
+  if (!hasChanges.value) return documentBaseline.value;
+  const original = documentBaseline.value;
+  const text = markdownText.value;
+  if (original.includes('\r\n') && !/[\r\n]/.test(original.replace(/\r\n/g, ''))) {
+    return text.replace(/\n/g, '\r\n');
+  }
+  if (original.includes('\r') && !original.includes('\n')) {
+    return text.replace(/\n/g, '\r');
+  }
+  // Mixed, LF or new documents use LF for edited content.
+  return text;
+}
 const confirmBeforeUnload = (event: BeforeUnloadEvent) => {
   if (!hasChanges.value) return;
   event.preventDefault();
@@ -300,10 +320,11 @@ const handleOpenFile = () => {
       if (readSequence !== fileReadSequence) return;
       const content = e.target?.result;
       if (typeof content !== 'string') return;
-      if (hasChanges.value && markdownText.value !== content &&
+      const normalized = normalizeLineEndings(content);
+      if (hasChanges.value && markdownText.value !== normalized &&
           !confirm('当前文档有修改，可能尚未保存。是否确定打开新文件并替换？')) return;
       documentBaseline.value = content;
-      markdownText.value = content;
+      markdownText.value = normalized;
     };
     reader.readAsText(file);
   };
@@ -312,7 +333,7 @@ const handleOpenFile = () => {
 };
 
 const handleSaveFile = () => {
-  const blob = new Blob([markdownText.value], { type: 'text/markdown' });
+  const blob = new Blob([textForDownload()], { type: 'text/markdown' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

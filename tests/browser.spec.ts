@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('renders ordinary Markdown, math, literal code and table styles', async ({ page }) => {
   await page.goto('/');
@@ -140,14 +141,17 @@ test('a pending file read cannot replace a subsequently created document', async
     page.waitForEvent('filechooser'),
     page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
   ]);
-  await chooser.setFiles({ name: 'slow.md', mimeType: 'text/markdown', buffer: Buffer.from('# Old file') });
+  await chooser.setFiles({ name: 'slow.md', mimeType: 'text/markdown', buffer: Buffer.from('# Old file\r\nOther line') });
   await expect(page.locator('body')).toHaveAttribute('data-read-queued', 'yes');
   await page.getByText('文件', { exact: true }).hover();
   await page.getByText('新建 (Ctrl+N)', { exact: true }).click();
-  await editor.fill('# New document');
+  await editor.fill('# New document\nSecond line');
   await page.evaluate(() => window.dispatchEvent(new Event('release-fixture-read')));
   await expect(page.locator('body')).toHaveAttribute('data-read-finished', 'yes');
-  await expect(editor).toHaveValue('# New document');
+  await expect(editor).toHaveValue('# New document\nSecond line');
+  await editor.focus();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(await readFile(await download.path(), 'utf8')).toBe('# New document\nSecond line');
 });
 
 test('native paste shortcut inserts clipboard text and updates the preview', async ({ page, context }) => {
@@ -360,8 +364,10 @@ test('opening or creating after a clean import needs no confirmation, but delete
   await page.goto('/');
   const editor = page.locator('textarea.editor');
   async function open(text: string) {
-    await editor.focus();
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+    await page.getByText('文件', { exact: true }).hover();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+    ]);
     await chooser.setFiles({ name: 'fixture.md', mimeType: 'text/markdown', buffer: Buffer.from(text) });
   }
   await open('first');
@@ -604,4 +610,103 @@ test('advertised Ctrl/Cmd Shift W opens and closes character statistics', async 
   await page.keyboard.press('Control+w');
   await expect(page.locator('.word-count')).toBeHidden();
   await expect(page.locator('textarea.editor')).toHaveValue('abc');
+});
+
+
+for (const { name, original, edited } of [
+  { name: 'CRLF', original: 'first\r\nsecond', edited: 'first\r\nsecondX\r\nthird' },
+  { name: 'CR', original: 'first\rsecond', edited: 'first\rsecondX\rthird' },
+  { name: 'mixed', original: 'first\r\nsecond\rthird', edited: 'first\nsecond\nthirdX\nfourth' },
+  { name: 'LF', original: 'first\nsecond', edited: 'first\nsecondX\nthird' },
+]) {
+  test(`file line endings and native undo remain consistent: ${name}`, async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    await page.getByText('文件', { exact: true }).hover();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+    ]);
+    await chooser.setFiles({ name: 'fixture.md', mimeType: 'text/markdown', buffer: Buffer.from(original) });
+    const normalized = original.replace(/\r\n?/g, '\n');
+    await expect(editor).toHaveValue(normalized);
+    const wouldWarn = () => page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    const downloadedText = async () => {
+      const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+      return readFile(await download.path(), 'utf8');
+    };
+    await editor.focus();
+    expect(await wouldWarn()).toBe(false);
+    expect(await downloadedText()).toBe(original);
+    await editor.press('Control+End');
+    await page.keyboard.type('X');
+    await expect(editor).toHaveValue(normalized + 'X');
+    expect(await wouldWarn()).toBe(true);
+    await page.keyboard.press('Control+z');
+    await expect(editor).toHaveValue(normalized);
+    expect(await wouldWarn()).toBe(false);
+    expect(await downloadedText()).toBe(original);
+    await editor.press('Control+End');
+    await page.keyboard.type('X');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(name === 'mixed' ? 'fourth' : 'third');
+    expect(await downloadedText()).toBe(edited);
+    expect(await wouldWarn()).toBe(true);
+  });
+}
+
+test('committed opens and new files change newline convention, cancelled opens do not', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.confirm = () => {
+      document.body.dataset.confirmCount = String(Number(document.body.dataset.confirmCount || 0) + 1);
+      return document.body.dataset.allowReplace === 'yes';
+    };
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const open = async (text: string) => {
+    await page.getByText('文件', { exact: true }).hover();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+    ]);
+    await chooser.setFiles({ name: 'fixture.md', mimeType: 'text/markdown', buffer: Buffer.from(text) });
+  };
+  const save = async () => {
+    await editor.focus();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    return readFile(await download.path(), 'utf8');
+  };
+  await open('x\r\ny');
+  await expect(editor).toHaveValue('x\ny');
+  await editor.press('Control+End');
+  await page.keyboard.type('X');
+  await open('different\rcontent');
+  await expect(page.locator('body')).toHaveAttribute('data-confirm-count', '1');
+  await expect(editor).toHaveValue('x\nyX');
+  expect(await save()).toBe('x\r\nyX');
+
+  // Same visible text (not just the original baseline) is already persisted
+  // by the selected file, and requires no replacement confirmation.
+  await open('x\nyX');
+  await expect.poll(() => page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  })).toBe(false);
+  expect(await save()).toBe('x\nyX');
+  await expect(page.locator('body')).toHaveAttribute('data-confirm-count', '1');
+  await editor.press('Control+End');
+  await page.keyboard.type('Z');
+  expect(await save()).toBe('x\nyXZ');
+
+  await page.evaluate(() => { document.body.dataset.allowReplace = 'yes'; });
+  await editor.press('Control+n');
+  await expect(editor).toHaveValue('');
+  await page.keyboard.type('new');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('file');
+  expect(await save()).toBe('new\nfile');
 });
