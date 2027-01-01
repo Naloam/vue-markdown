@@ -469,3 +469,95 @@ test('non-scrollable preview does not reset a long source document', async ({ pa
   expect(positions.before).toBeGreaterThan(0);
   expect(positions.after).toBe(positions.before);
 });
+
+test.describe('custom table input', () => {
+  async function invoke(page: import('@playwright/test').Page, answers: Array<string | null>) {
+    await page.evaluate(values => {
+      const queue = [...values];
+      document.body.dataset.tableAlerts = '';
+      document.body.dataset.tablePrompts = '0';
+      window.prompt = () => {
+        document.body.dataset.tablePrompts = String(Number(document.body.dataset.tablePrompts) + 1);
+        return queue.shift() ?? null;
+      };
+      window.alert = message => { document.body.dataset.tableAlerts = String(message); };
+    }, answers);
+    await page.getByRole('button', { name: 'T+' }).click();
+  }
+  test('cancel at any prompt preserves selected document text', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    for (const answers of [[null], ['2', null], ['2', '2', null]]) {
+      await editor.fill('preserve this');
+      await editor.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(0, 8));
+      await invoke(page, answers);
+      await expect(editor).toHaveValue('preserve this');
+      expect(await editor.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, (el as HTMLTextAreaElement).selectionEnd])).toEqual([0, 8]);
+      await expect(page.locator('body')).toHaveAttribute('data-table-prompts', String(answers.length));
+      await expect(page.locator('body')).toHaveAttribute('data-table-alerts', '');
+    }
+  });
+  test('rejects noninteger, partial and empty dimensions without editing', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    for (const raw of ['2.5', '2junk', '', '0', '-1', '1e2', '0x10']) {
+      await editor.fill('keep');
+      await invoke(page, [raw, '2', 'normal']);
+      await expect(editor).toHaveValue('keep');
+      await expect(page.locator('body')).toHaveAttribute('data-table-alerts', /.+/);
+    }
+  });
+  test('rejects unknown style instead of injecting arbitrary comment content', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    await editor.fill('keep');
+    await invoke(page, ['2', '2', 'normal-->\n# unexpected\n<!--']);
+    await expect(editor).toHaveValue('keep');
+    await expect(page.locator('body')).toHaveAttribute('data-table-alerts', /.+/);
+  });
+  test('valid table retains existing style, dimensions and selects first header', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    await editor.fill('');
+    await invoke(page, [' 2 ', '2', ' striped ']);
+    await expect(editor).toHaveValue('\n<!--table-style:striped-->\n| 表头1 | 表头2 |\n| --- | --- |\n| 内容 | 内容 |\n| 内容 | 内容 |\n');
+    await expect(page.locator('.markdown-content table.md-striped tbody tr')).toHaveCount(2);
+    expect(await editor.evaluate(el => {
+      const area = el as HTMLTextAreaElement;
+      return area.value.slice(area.selectionStart, area.selectionEnd);
+    })).toBe('表头1');
+  });
+  test('bounds dimensions and cell count before generating any table', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    for (const answers of [['101'], ['1', '31'], ['100', '11'], ['9'.repeat(400)], ['2', '9007199254740993']]) {
+      await editor.fill('untouched');
+      await invoke(page, answers);
+      await expect(editor).toHaveValue('untouched');
+      await expect(page.locator('body')).toHaveAttribute('data-table-alerts', /.+/);
+    }
+    await editor.fill('');
+    await invoke(page, ['100', '10', 'normal']);
+    const preview = page.locator('.markdown-content table');
+    await expect(preview.locator('thead th')).toHaveCount(10);
+    await expect(preview.locator('tbody tr')).toHaveCount(100);
+    await expect(preview.locator('tbody td')).toHaveCount(1000);
+  });
+  test('valid table replacement selects header at nonzero offset and undo restores text', async ({ page }) => {
+    await page.goto('/');
+    const editor = page.locator('textarea.editor');
+    await editor.fill('prefix\nreplace\nsuffix');
+    await editor.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(7, 14));
+    await invoke(page, ['1', '1', 'borderless']);
+    const value = await editor.inputValue();
+    expect(value.startsWith('prefix\n\n<!--table-style:borderless-->')).toBe(true);
+    expect(value.endsWith('\nsuffix')).toBe(true);
+    expect(await editor.evaluate(el => {
+      const area = el as HTMLTextAreaElement;
+      return area.value.slice(area.selectionStart, area.selectionEnd);
+    })).toBe('表头1');
+    await page.keyboard.press('Control+z');
+    await expect(editor).toHaveValue('prefix\nreplace\nsuffix');
+  });
+
+});

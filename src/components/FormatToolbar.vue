@@ -223,11 +223,35 @@ function handleFormat(type: string) {
       cursorEnd = before.length + 5;
       break;
     case 'table-adv': {
-      let rows = parseInt(prompt('请输入表格行数（≥1）', '2') || '2', 10);
-      let cols = parseInt(prompt('请输入表格列数（≥1）', '2') || '2', 10);
-      if (isNaN(rows) || rows < 1) rows = 2;
-      if (isNaN(cols) || cols < 1) cols = 2;
-      const style = prompt('表格风格（normal/striped/borderless）：', 'normal') || 'normal';
+      // Review each response before requesting the next. Cancel is not a
+      // default value, and partial numeric parsing must not silently edit text.
+      const parseDimension = (raw: string, max: number): number | null => {
+        const value = raw.trim();
+        if (!/^\d+$/.test(value)) return null;
+        const n = Number(value);
+        return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : null;
+      };
+      const rowsRaw = prompt('请输入表格数据行数（1–100）', '2');
+      if (rowsRaw === null) return;
+      const rows = parseDimension(rowsRaw, 100);
+      if (rows === null) {
+        alert('表格行数必须为 1–100 的整数。');
+        return;
+      }
+      const colsRaw = prompt('请输入表格列数（1–30）', '2');
+      if (colsRaw === null) return;
+      const cols = parseDimension(colsRaw, 30);
+      if (cols === null || rows * cols > 1000) {
+        alert('表格列数必须为 1–30 的整数，且数据单元格不能超过 1000 个。');
+        return;
+      }
+      const styleRaw = prompt('表格风格（normal/striped/borderless）：', 'normal');
+      if (styleRaw === null) return;
+      const style = styleRaw.trim();
+      if (!['normal', 'striped', 'borderless'].includes(style)) {
+        alert('表格风格必须为 normal、striped 或 borderless。');
+        return;
+      }
       // 只插入标准 markdown 表格，风格用 markdown 语法注释标记，避免源码泄露
       let table = `\n<!--table-style:${style}-->\n|`;
       for (let c = 0; c < cols; c++) table += ` 表头${c + 1} |`;
@@ -239,8 +263,8 @@ function handleFormat(type: string) {
       }
       table += '\n';
       insert = table;
-      cursorStart = before.length + 2;
-      cursorEnd = before.length + 5;
+      cursorStart = before.length + table.indexOf('表头1');
+      cursorEnd = cursorStart + '表头1'.length;
       break;
     }
     case 'h1':
