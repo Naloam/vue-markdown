@@ -151,6 +151,7 @@ test('a pending file read cannot replace a subsequently created document', async
   await expect(editor).toHaveValue('# New document\nSecond line');
   await editor.focus();
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(download.suggestedFilename()).toBe('文档.md');
   expect(await readFile(await download.path(), 'utf8')).toBe('# New document\nSecond line');
 });
 
@@ -383,6 +384,57 @@ test('opening or creating after a clean import needs no confirmation, but delete
   await editor.focus();
   await page.keyboard.press('Control+n');
   await expect(editor).toHaveValue('');
+});
+
+test('download names and window title follow only accepted document changes', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.confirm = () => document.body.dataset.allowReplacement === 'yes';
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const open = async (name: string, text: string) => {
+    await page.getByText('文件', { exact: true }).hover();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), page.getByText('打开 (Ctrl+O)', { exact: true }).click(),
+    ]);
+    await chooser.setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+  };
+  const save = async (name: string, text: string) => {
+    await editor.focus();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    expect(download.suggestedFilename()).toBe(name);
+    expect(await readFile(await download.path(), 'utf8')).toBe(text);
+  };
+  await expect(page).toHaveTitle('文档.md - Markdown 编辑器');
+  await open('会议纪要.markdown', 'original\r\nsecond');
+  await expect(editor).toHaveValue('original\nsecond');
+  await expect(page).toHaveTitle('会议纪要.markdown - Markdown 编辑器');
+  await save('会议纪要.markdown', 'original\r\nsecond');
+  await editor.press('Control+End');
+  await page.keyboard.type('X');
+  await expect(page).toHaveTitle('* 会议纪要.markdown - Markdown 编辑器');
+  await save('会议纪要.markdown', 'original\r\nsecondX');
+  await expect(page).toHaveTitle('* 会议纪要.markdown - Markdown 编辑器');
+
+  await open('cancelled.md', 'different');
+  await expect(editor).toHaveValue('original\nsecondX');
+  await expect(page).toHaveTitle('* 会议纪要.markdown - Markdown 编辑器');
+  await save('会议纪要.markdown', 'original\r\nsecondX');
+  await editor.press('Control+n');
+  await expect(editor).toHaveValue('original\nsecondX');
+  await expect(page).toHaveTitle('* 会议纪要.markdown - Markdown 编辑器');
+
+  // Same visible content is a legitimate accepted import with a new identity.
+  await open('notes.txt', 'original\nsecondX');
+  await expect(page).toHaveTitle('notes.txt - Markdown 编辑器');
+  await save('notes.txt', 'original\nsecondX');
+  await editor.press('Control+End');
+  await page.keyboard.type('Y');
+  await page.evaluate(() => { document.body.dataset.allowReplacement = 'yes'; });
+  await editor.press('Control+n');
+  await expect(editor).toHaveValue('');
+  await expect(page).toHaveTitle('文档.md - Markdown 编辑器');
+  await save('文档.md', '');
 });
 
 test('a download request alone does not clear the warning', async ({ page }) => {

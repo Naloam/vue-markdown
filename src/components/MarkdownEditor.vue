@@ -83,9 +83,16 @@ const textStats = computed(() => countText(markdownText.value));
 // a clean document without losing the original line-ending convention.
 const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n');
 const documentBaseline = ref('');
+const defaultFileName = '文档.md';
+const documentName = ref(defaultFileName);
 const normalizedBaseline = computed(() => normalizeLineEndings(documentBaseline.value));
 // A browser download may be cancelled; clicking Save is not proof of persistence.
 const hasChanges = computed(() => markdownText.value !== normalizedBaseline.value);
+// Keep the visible identity and download name tied to the accepted document;
+// a cancelled or obsolete file read must not rename the current draft.
+watch([documentName, hasChanges], ([name, dirty]) => {
+  document.title = `${dirty ? '* ' : ''}${name} - Markdown 编辑器`;
+}, { immediate: true });
 
 function textForDownload(): string {
   // Preserve the exact decoded original (even mixed endings) until changed,
@@ -302,6 +309,7 @@ const handleNewFile = () => {
   }
   fileReadSequence++;
   documentBaseline.value = '';
+  documentName.value = defaultFileName;
   markdownText.value = '';
 };
 
@@ -324,6 +332,7 @@ const handleOpenFile = () => {
       if (hasChanges.value && markdownText.value !== normalized &&
           !confirm('当前文档有修改，可能尚未保存。是否确定打开新文件并替换？')) return;
       documentBaseline.value = content;
+      documentName.value = file.name || defaultFileName;
       markdownText.value = normalized;
     };
     reader.readAsText(file);
@@ -337,7 +346,7 @@ const handleSaveFile = () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = '文档.md';
+  a.download = documentName.value;
   a.click();
   URL.revokeObjectURL(url);
 };
