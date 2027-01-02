@@ -40,7 +40,8 @@
         @open-file="handleOpenFile"
       />
       <div class="editor-preview-wrapper">
-        <textarea 
+        <textarea
+          :key="documentRevision"
           v-model="markdownText" 
           class="editor" 
           :placeholder="t.placeholder"
@@ -85,6 +86,8 @@ const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n');
 const documentBaseline = ref('');
 const defaultFileName = '文档.md';
 const documentName = ref(defaultFileName);
+// Each accepted document owns an independent native editing history.
+const documentRevision = ref(0);
 const normalizedBaseline = computed(() => normalizeLineEndings(documentBaseline.value));
 // A browser download may be cancelled; clicking Save is not proof of persistence.
 const hasChanges = computed(() => markdownText.value !== normalizedBaseline.value);
@@ -303,14 +306,34 @@ function replaceAll() {
 
 // 文件操作相关函数
 let fileReadSequence = 0;
+function acceptDocument(name: string, content: string) {
+  documentBaseline.value = content;
+  documentName.value = name;
+  markdownText.value = normalizeLineEndings(content);
+  const revision = ++documentRevision.value;
+  void nextTick(() => {
+    if (documentRevision.value !== revision) return;
+    const preview = previewRef.value;
+    if (preview) {
+      preview.scrollTop = 0;
+      syncedScrollPositions.delete(preview);
+    }
+    // Replacing the textarea clears native undo even for identical visible
+    // content; keep subsequent keyboard operations in the new editor.
+    const editor = editorRef.value;
+    if (editor) {
+      editor.focus({ preventScroll: true });
+      editor.setSelectionRange(0, 0);
+      editor.scrollTop = 0;
+    }
+  });
+}
 const handleNewFile = () => {
   if (hasChanges.value && !confirm('当前文档有修改，可能尚未保存。是否确定新建？')) {
     return;
   }
   fileReadSequence++;
-  documentBaseline.value = '';
-  documentName.value = defaultFileName;
-  markdownText.value = '';
+  acceptDocument(defaultFileName, '');
 };
 
 const handleOpenFile = () => {
@@ -331,9 +354,7 @@ const handleOpenFile = () => {
       const normalized = normalizeLineEndings(content);
       if (hasChanges.value && markdownText.value !== normalized &&
           !confirm('当前文档有修改，可能尚未保存。是否确定打开新文件并替换？')) return;
-      documentBaseline.value = content;
-      documentName.value = file.name || defaultFileName;
-      markdownText.value = normalized;
+      acceptDocument(file.name || defaultFileName, content);
     };
     reader.readAsText(file);
   };

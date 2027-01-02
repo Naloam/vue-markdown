@@ -762,3 +762,124 @@ test('committed opens and new files change newline convention, cancelled opens d
   await page.keyboard.type('file');
   expect(await save()).toBe('new\nfile');
 });
+
+test('accepted same-text document open starts a new native undo history', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.focus();
+  await page.keyboard.insertText('old');
+  await editor.selectText();
+  await page.keyboard.insertText('same');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'), editor.press('Control+o'),
+  ]);
+  await chooser.setFiles({ name: 'new.md', mimeType: 'text/plain', buffer: Buffer.from('same') });
+  await expect(page).toHaveTitle('new.md - Markdown 编辑器');
+  await expect(editor).toBeFocused();
+  await editor.press('Control+z');
+  await editor.press('Control+y');
+  await editor.press('Control+Shift+z');
+  await expect(editor).toHaveValue('same');
+  await expect(page).toHaveTitle('new.md - Markdown 编辑器');
+  await editor.press('Control+End');
+  await page.keyboard.insertText('X');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('same');
+  await editor.selectText();
+  await editor.press('Control+b');
+  await expect(editor).toHaveValue('**same**');
+  await expect(page.locator('.markdown-content strong')).toHaveText('same');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('same');
+  const [download] = await Promise.all([page.waitForEvent('download'), editor.press('Control+s')]);
+  expect(download.suggestedFilename()).toBe('new.md');
+  expect(await readFile(await download.path(), 'utf8')).toBe('same');
+});
+
+test('new empty document discards old undo and redo even when already empty', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.focus();
+  await page.keyboard.insertText('previous draft');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('');
+  await editor.press('Control+n');
+  await expect(editor).toBeFocused();
+  await editor.press('Control+y');
+  await expect(editor).toHaveValue('');
+  await page.keyboard.insertText('fresh');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('');
+  await editor.press('Control+y');
+  await expect(editor).toHaveValue('fresh');
+});
+
+test('cancelled replacement preserves the active native undo history', async ({ page }) => {
+  await page.addInitScript(() => { window.confirm = () => { document.body.dataset.confirmCount = String(Number(document.body.dataset.confirmCount || 0) + 1); return false; }; });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  await editor.focus();
+  await page.keyboard.insertText('earlier');
+  await editor.selectText();
+  await page.keyboard.insertText('draft');
+  await editor.press('Control+n');
+  await expect(editor).toHaveValue('draft');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), editor.press('Control+o')]);
+  await chooser.setFiles({ name: 'cancel.md', mimeType: 'text/plain', buffer: Buffer.from('other') });
+  await expect(page.locator('body')).toHaveAttribute('data-confirm-count', '2');
+  await expect(editor).toHaveValue('draft');
+  await editor.focus();
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('earlier');
+  await editor.press('Control+y');
+  await expect(editor).toHaveValue('draft');
+});
+
+test('obsolete file load does not reset the new draft or its undo history', async ({ page }) => {
+  await page.addInitScript(() => {
+    const NativeReader = window.FileReader;
+    window.FileReader = class extends NativeReader {
+      override readAsText(blob: Blob, encoding?: string) {
+        const self = this;
+        (window as any).finishOldRead = () => {
+          self.addEventListener('loadend', () => { document.body.dataset.readFinished = 'yes'; }, { once: true });
+          NativeReader.prototype.readAsText.call(self, blob, encoding);
+        };
+      }
+    };
+  });
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), editor.press('Control+o')]);
+  await chooser.setFiles({ name: 'old.md', mimeType: 'text/plain', buffer: Buffer.from('old file') });
+  await page.waitForFunction(() => typeof (window as any).finishOldRead === 'function');
+  await editor.press('Control+n');
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText('new draft');
+  await page.evaluate(() => (window as any).finishOldRead());
+  await expect(page.locator('body')).toHaveAttribute('data-read-finished', 'yes');
+  await expect(page).toHaveTitle('* 文档.md - Markdown 编辑器');
+  await expect(editor).toHaveValue('new draft');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('');
+  await editor.press('Control+y');
+  await expect(editor).toHaveValue('new draft');
+});
+
+test('accepted same-text document resets scroll and caret in both panes', async ({ page }) => {
+  await page.goto('/');
+  const editor = page.locator('textarea.editor');
+  const preview = page.locator('.preview');
+  const text = Array.from({ length: 130 }, (_, i) => 'Paragraph ' + i + '\n\n').join('');
+  await editor.fill(text);
+  await editor.focus();
+  await editor.press('Control+End');
+  await expect.poll(() => editor.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+  await expect.poll(() => preview.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), editor.press('Control+o')]);
+  await chooser.setFiles({ name: 'new.md', mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await expect(page).toHaveTitle('new.md - Markdown 编辑器');
+  await expect(editor).toBeFocused();
+  await expect.poll(() => editor.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, el.scrollTop])).toEqual([0, 0]);
+  await expect.poll(() => preview.evaluate(el => el.scrollTop)).toBe(0);
+});
